@@ -21,7 +21,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          # A fine-grained token with Contents and Workflows write can push the
+          # upstream's workflow edits; GITHUB_TOKEN cannot push workflow files.
+          # Without the secret the sync keeps the fork's workflow copies.
+          token: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
       - run: |
           git remote add upstream https://github.com/coollabsio/coolify.git
           git fetch upstream main
@@ -36,7 +39,14 @@ jobs:
           # The files the fork touches conflict mechanically. The reconciler
           # resolves those, re-applies the fork's lines, and aborts on any other
           # conflict so a real upstream change still fails the run.
+          if [ -n "${SYNC_PUSH_TOKEN:-}" ]; then
+            workflow_args=--allow-workflows
+          else
+            workflow_args=
+          fi
           git merge --no-edit --no-commit upstream/main || true
-          bash .github/scripts/reconcile-upstream-merge.sh upstream/main
+          bash .github/scripts/reconcile-upstream-merge.sh upstream/main $workflow_args
           git commit --no-edit
           git push origin main
+        env:
+          SYNC_PUSH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}

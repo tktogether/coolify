@@ -12,15 +12,16 @@
 # where the merge dropped them. A conflict in any other file is a real upstream
 # change, so the merge is aborted and the job fails for a human to look at.
 #
-# Workflow files are put back to the fork's copies after the merge, whether or
-# not they conflicted: GITHUB_TOKEN cannot push a commit that creates or updates
-# a file in .github/workflows, and no `permissions:` key grants the `workflows`
-# permission. Upstream's workflow edits therefore never reach the fork, which
-# runs its own CI.
+# Workflow files: GITHUB_TOKEN cannot push a commit that creates or updates a
+# file in .github/workflows, and no `permissions:` key grants the `workflows`
+# permission. Unless --allow-workflows is given, every workflow path the merge
+# touches is put back to the fork's copy (or dropped when the fork does not have
+# it), so the push changes no workflow file. --allow-workflows keeps upstream's
+# workflow edits and needs a push token with the `workflows` permission.
 #
 # Run from the merge root while a merge is in progress:
 #   git merge --no-edit --no-commit upstream/main || true
-#   .github/scripts/reconcile-upstream-merge.sh upstream/main
+#   .github/scripts/reconcile-upstream-merge.sh upstream/main [--allow-workflows]
 #   git commit --no-edit
 set -euo pipefail
 
@@ -56,6 +57,17 @@ is_conflicted() {
     git diff --name-only --diff-filter=U | grep -qxF -- "$1"
 }
 
+allow_workflow_changes=0
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+for arg in "$@"; do
+    case "$arg" in
+        --allow-workflows) allow_workflow_changes=1 ;;
+        *) die "unknown argument: $arg" ;;
+    esac
+done
+
 git rev-parse -q --verify MERGE_HEAD >/dev/null || die "no merge in progress: start the merge before running this script"
 
 # Snapshot the conflicts: resolving one of them removes it from the unmerged list.
@@ -63,9 +75,11 @@ conflicts=$(git diff --name-only --diff-filter=U)
 
 # Fail on a conflict the fork has no rule for, before touching anything.
 for file in $conflicts; do
-    case "$file" in
-        "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) continue ;;
-    esac
+    if [ "$allow_workflow_changes" -eq 0 ]; then
+        case "$file" in
+            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) continue ;;
+        esac
+    fi
     case " $readme $kernel $dockerfile $phpunit $registry_files " in
         *" $file "*) ;;
         *)
@@ -251,19 +265,31 @@ grep -qF 'coolifyUpgradeRegistryUrl()' resources/views/livewire/settings/updates
 # when any commit being pushed changes one, and the GITHUB_TOKEN of the sync job
 # can never hold that permission. The fork's copies are identical to HEAD, which
 # the repository already has, so the push changes no workflow file.
-for file in $(git diff --no-renames --name-only HEAD -- "$workflows_dir") $conflicts; do
-    case "$file" in
-        "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) ;;
-        *) continue ;;
-    esac
-    if git cat-file -e "HEAD:$file" 2>/dev/null; then
-        git checkout HEAD -- "$file"
-        say "$file: kept the fork's copy; a workflow change cannot be pushed with GITHUB_TOKEN"
-    else
-        git rm -q -f -- "$file"
-        say "$file: dropped the upstream workflow; the fork does not have it"
-    fi
-done
+if [ "$allow_workflow_changes" -eq 0 ]; then
+    workflow_paths=$(
+        printf '%s\n' $conflicts $(git diff --no-renames --name-only HEAD -- "$workflows_dir") |
+            sort -u
+    )
+    for file in $workflow_paths; do
+        case "$file" in
+            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) ;;
+            *) continue ;;
+        esac
+        if git cat-file -e "HEAD:$file" 2>/dev/null; then
+            git checkout HEAD -- "$file"
+            say "$file: kept the fork's copy; a workflow change cannot be pushed with GITHUB_TOKEN"
+        else
+            git rm -q -f -- "$file"
+            say "$file: dropped the upstream workflow; the fork does not have it"
+        fi
+    done
+else
+    for file in $(git diff --no-renames --name-only HEAD -- "$workflows_dir"); do
+        case "$file" in
+            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) say "$file: kept the upstream change; the push token allows workflow files" ;;
+        esac
+    done
+fi
 
 git add -- "$readme" "$upstream_readme" "$kernel" "$dockerfile" "$phpunit" \
     app/Actions/Server/UpdateCoolify.php app/Livewire/Settings/Updates.php \
