@@ -12,6 +12,12 @@
 # where the merge dropped them. A conflict in any other file is a real upstream
 # change, so the merge is aborted and the job fails for a human to look at.
 #
+# Workflow files are put back to the fork's copies after the merge, whether or
+# not they conflicted: GITHUB_TOKEN cannot push a commit that creates or updates
+# a file in .github/workflows, and no `permissions:` key grants the `workflows`
+# permission. Upstream's workflow edits therefore never reach the fork, which
+# runs its own CI.
+#
 # Run from the merge root while a merge is in progress:
 #   git merge --no-edit --no-commit upstream/main || true
 #   .github/scripts/reconcile-upstream-merge.sh upstream/main
@@ -31,6 +37,7 @@ localization_env='    <env name="LOCALIZE_OFF" value="true" force="true"/>'
 # and re-applying the stored patch, so an upstream edit next to it keeps merging.
 registry_files=" app/Actions/Server/UpdateCoolify.php app/Livewire/Settings/Updates.php resources/views/livewire/settings/updates.blade.php "
 registry_patch=.github/scripts/fork-upgrade-registry.patch
+workflows_dir=.github/workflows
 
 say() {
     printf '%s\n' "$*"
@@ -56,6 +63,9 @@ conflicts=$(git diff --name-only --diff-filter=U)
 
 # Fail on a conflict the fork has no rule for, before touching anything.
 for file in $conflicts; do
+    case "$file" in
+        "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) continue ;;
+    esac
     case " $readme $kernel $dockerfile $phpunit $registry_files " in
         *" $file "*) ;;
         *)
@@ -235,6 +245,25 @@ grep -qF 'name="LOCALIZE_OFF"' "$phpunit" || die "$phpunit lost the LOCALIZE_OFF
 grep -qF 'coolifyUpgradeRegistryUrl()' app/Actions/Server/UpdateCoolify.php || die "app/Actions/Server/UpdateCoolify.php no longer upgrades from the configured registry"
 grep -qF 'coolifyUpgradeRegistryUrl()' app/Livewire/Settings/Updates.php || die "app/Livewire/Settings/Updates.php no longer shows the configured registry"
 grep -qF 'coolifyUpgradeRegistryUrl()' resources/views/livewire/settings/updates.blade.php || die "resources/views/livewire/settings/updates.blade.php no longer offers the configured registry"
+
+# Put the fork's workflow files back: the push is refused with "refusing to allow
+# a GitHub App to create or update workflow ... without `workflows` permission"
+# when any commit being pushed changes one, and the GITHUB_TOKEN of the sync job
+# can never hold that permission. The fork's copies are identical to HEAD, which
+# the repository already has, so the push changes no workflow file.
+for file in $(git diff --no-renames --name-only HEAD -- "$workflows_dir") $conflicts; do
+    case "$file" in
+        "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) ;;
+        *) continue ;;
+    esac
+    if git cat-file -e "HEAD:$file" 2>/dev/null; then
+        git checkout HEAD -- "$file"
+        say "$file: kept the fork's copy; a workflow change cannot be pushed with GITHUB_TOKEN"
+    else
+        git rm -q -f -- "$file"
+        say "$file: dropped the upstream workflow; the fork does not have it"
+    fi
+done
 
 git add -- "$readme" "$upstream_readme" "$kernel" "$dockerfile" "$phpunit" \
     app/Actions/Server/UpdateCoolify.php app/Livewire/Settings/Updates.php \
