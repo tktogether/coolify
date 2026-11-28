@@ -16,8 +16,9 @@
 # file in .github/workflows, and no `permissions:` key grants the `workflows`
 # permission. Unless --allow-workflows is given, every workflow path the merge
 # touches is put back to the fork's copy (or dropped when the fork does not have
-# it), so the push changes no workflow file. --allow-workflows keeps upstream's
-# workflow edits and needs a push token with the `workflows` permission.
+# it), so the push changes no workflow file, and a conflict takes the fork's copy.
+# --allow-workflows keeps upstream's workflow edits, resolves a conflict to
+# upstream's copy, and needs a push token with the `workflows` permission.
 #
 # Run from the merge root while a merge is in progress:
 #   git merge --no-edit --no-commit upstream/main || true
@@ -75,11 +76,9 @@ conflicts=$(git diff --name-only --diff-filter=U)
 
 # Fail on a conflict the fork has no rule for, before touching anything.
 for file in $conflicts; do
-    if [ "$allow_workflow_changes" -eq 0 ]; then
-        case "$file" in
-            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) continue ;;
-        esac
-    fi
+    case "$file" in
+        "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) continue ;;
+    esac
     case " $readme $kernel $dockerfile $phpunit $registry_files " in
         *" $file "*) ;;
         *)
@@ -284,9 +283,20 @@ if [ "$allow_workflow_changes" -eq 0 ]; then
         fi
     done
 else
+    # A workflow conflict comes from an earlier fallback sync that put the fork's
+    # copy back. The fork keeps its own workflows in separate files, so taking
+    # upstream's version loses no fork change.
+    for file in $conflicts; do
+        case "$file" in
+            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) ;;
+            *) continue ;;
+        esac
+        git checkout --theirs -- "$file"
+        git add -- "$file"
+    done
     for file in $(git diff --no-renames --name-only HEAD -- "$workflows_dir"); do
         case "$file" in
-            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) say "$file: kept the upstream change; the push token allows workflow files" ;;
+            "$workflows_dir"/*.yml|"$workflows_dir"/*.yaml) say "$file: took the upstream version; the push token allows workflow files" ;;
         esac
     done
 fi
