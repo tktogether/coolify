@@ -30,6 +30,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Notifications\VolumeBackup\BackupFailed;
 use App\Notifications\VolumeBackup\BackupSuccess;
+use App\Rules\SafeWebhookUrl;
 use App\Services\ScheduledJobDeliveryService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Filesystem\FilesystemAdapter;
@@ -51,6 +52,15 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\Process\Process as SymfonyProcess;
 
 uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    // Requests to a storage check its address, so the test hosts resolve to a public IP.
+    SafeWebhookUrl::resolveHostsUsing(fn (): array => ['93.184.216.34']);
+});
+
+afterEach(function () {
+    SafeWebhookUrl::resolveHostsUsing(null);
+});
 
 it('types service backup S3 storage state as a nullable Eloquent collection', function () {
     $property = new ReflectionProperty(ServiceVolumeBackupIndex::class, 's3s');
@@ -756,7 +766,7 @@ it('deletes an individual S3 archive from the storage recorded on its execution'
         'key' => 'original-key',
         'secret' => 'secret',
         'bucket' => 'original-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -766,7 +776,7 @@ it('deletes an individual S3 archive from the storage recorded on its execution'
         'key' => 'new-key',
         'secret' => 'secret',
         'bucket' => 'new-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -849,7 +859,7 @@ it('enables and disables volume S3 backups from the S3 title action', function (
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -883,7 +893,7 @@ it('persists S3 settings the first time when a volume backup schedule does not e
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -914,7 +924,7 @@ it('persists the selected S3 storage when a volume backup schedule does not exis
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -969,7 +979,7 @@ it('does not enable S3 backups when another volume backup setting is invalid', f
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1002,7 +1012,7 @@ it('does not change S3 storage when another volume backup setting is invalid', f
         'key' => 'first-key',
         'secret' => 'secret',
         'bucket' => 'first-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1012,7 +1022,7 @@ it('does not change S3 storage when another volume backup setting is invalid', f
         'key' => 'second-key',
         'secret' => 'secret',
         'bucket' => 'second-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1134,7 +1144,7 @@ it('lists and accepts only S3 storages of the resource team when the session tea
     [$application, $volume] = createVolumeBackupApplication($team);
     $otherTeam = Team::factory()->create();
     $user->teams()->attach($otherTeam, ['role' => 'owner']);
-    $s3Attributes = ['region' => 'us-east-1', 'key' => 'key', 'secret' => 'secret', 'bucket' => 'bucket', 'endpoint' => 'https://s3.example.com', 'is_usable' => true];
+    $s3Attributes = ['region' => 'us-east-1', 'key' => 'key', 'secret' => 'secret', 'bucket' => 'bucket', 'endpoint' => 'https://8.8.8.8', 'is_usable' => true];
     $resourceTeamStorage = S3Storage::create([...$s3Attributes, 'name' => 'Resource team S3', 'team_id' => $team->id]);
     $otherTeamStorage = S3Storage::create([...$s3Attributes, 'name' => 'Other team S3', 'team_id' => $otherTeam->id]);
     session(['currentTeam' => $otherTeam]);
@@ -1175,7 +1185,7 @@ it('only accepts a usable S3 storage owned by the current team', function () {
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => Team::factory()->create()->id,
         'is_usable' => true,
     ]);
@@ -1200,7 +1210,7 @@ it('saves the database-style S3 backup controls immediately', function () {
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1244,7 +1254,7 @@ it('saves the selected volume backup S3 storage immediately while S3 is disabled
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1254,7 +1264,7 @@ it('saves the selected volume backup S3 storage immediately while S3 is disabled
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1284,7 +1294,7 @@ it('saves the archive behavior immediately and the local copy with the S3 form',
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1345,7 +1355,7 @@ it('disables S3 volume backups when the storage is deleted', function () {
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1382,7 +1392,7 @@ it('marks historical executions deleted when their recorded S3 storage is remove
         'key' => 'original-key',
         'secret' => 'secret',
         'bucket' => 'original-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
     ]);
     $newStorage = S3Storage::create([
@@ -1391,7 +1401,7 @@ it('marks historical executions deleted when their recorded S3 storage is remove
         'key' => 'new-key',
         'secret' => 'secret',
         'bucket' => 'new-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
     ]);
     $backup = $volume->scheduledBackups()->create([
@@ -1452,7 +1462,7 @@ it('queues a manual backup when its S3 storage has become unusable', function ()
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => false,
     ]);
@@ -1561,7 +1571,7 @@ it('deletes S3 archives from the storage recorded on each execution', function (
         'key' => 'original-key',
         'secret' => 'secret',
         'bucket' => 'original-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1571,7 +1581,7 @@ it('deletes S3 archives from the storage recorded on each execution', function (
         'key' => 'new-key',
         'secret' => 'secret',
         'bucket' => 'new-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -1829,7 +1839,7 @@ it('keeps the upload destination on the volume backup execution', function () {
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2096,7 +2106,7 @@ it('removes retained S3 archives from the storage recorded on each execution', f
         'key' => 'original-key',
         'secret' => 'secret',
         'bucket' => 'original-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2106,7 +2116,7 @@ it('removes retained S3 archives from the storage recorded on each execution', f
         'key' => 'new-key',
         'secret' => 'secret',
         'bucket' => 'new-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2442,12 +2452,26 @@ it('throws when the S3 filesystem reports that deletion failed', function () {
         'secret' => 'secret',
         'region' => 'us-east-1',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
     ]);
 
     expect(fn () => deleteBackupsS3('archive.tar.gz', $s3))
         ->toThrow(RuntimeException::class, 'could not be deleted');
 });
+
+it('does not send S3 delete requests to a local or private endpoint', function (string $endpoint) {
+    Storage::shouldReceive('build')->never();
+    $s3 = new S3Storage([
+        'key' => 'key',
+        'secret' => 'secret',
+        'region' => 'us-east-1',
+        'bucket' => 'backups',
+        'endpoint' => $endpoint,
+    ]);
+
+    expect(fn () => deleteBackupsS3('archive.tar.gz', $s3))
+        ->toThrow(RuntimeException::class, 'could not be deleted');
+})->with(['http://127.0.0.1:9000', 'http://10.0.0.5:9000']);
 
 it('cleans an interrupted S3 upload and coordinates recovery with the backup lock', function () {
     $team = Team::factory()->create();
@@ -2458,7 +2482,7 @@ it('cleans an interrupted S3 upload and coordinates recovery with the backup loc
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2497,7 +2521,7 @@ it('cleans an interrupted upload from the execution S3 storage after a schedule 
         'key' => 'original-key',
         'secret' => 'secret',
         'bucket' => 'original-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2507,7 +2531,7 @@ it('cleans an interrupted upload from the execution S3 storage after a schedule 
         'key' => 'new-key',
         'secret' => 'secret',
         'bucket' => 'new-bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
@@ -2549,7 +2573,7 @@ it('keeps the S3 key tracked when interrupted upload cleanup must be retried', f
         'key' => 'key',
         'secret' => 'secret',
         'bucket' => 'bucket',
-        'endpoint' => 'https://s3.example.com',
+        'endpoint' => 'https://8.8.8.8',
         'team_id' => $team->id,
         'is_usable' => true,
     ]);
