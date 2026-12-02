@@ -46,6 +46,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use JsonException;
 use Spatie\Url\Url;
@@ -1014,7 +1015,7 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
                 'hidden' => true,
                 'ignore_errors' => true,
             ], [
-                "docker network connect {$networkId} coolify-proxy >/dev/null 2>&1 || true",
+                dockerProxyNetworkConnectCommand($networkId),
                 'hidden' => true,
                 'ignore_errors' => true,
             ]);
@@ -2173,6 +2174,13 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
                 validateDockerComposeForInjection($compose);
             } catch (Exception $e) {
                 $problem = "is not safe to use, so Coolify did not load it. {$e->getMessage()}";
+            }
+        }
+        if ($problem === null) {
+            try {
+                EnvironmentVariable::authorizeAddedSharedVariableReferencesInCompose($this->application, $this->application->docker_compose_raw, $compose, denyWithoutUser: true);
+            } catch (ValidationException $e) {
+                $problem = "was not loaded. {$e->getMessage()}";
             }
         }
         if ($problem !== null) {
@@ -3878,6 +3886,14 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
         return $queued;
     }
 
+    /**
+     * The domains of the main application, as the proxy routes them (see Application::publicUrls()).
+     */
+    private function productionFqdn(): ?string
+    {
+        return implode(',', $this->application->publicUrls()) ?: null;
+    }
+
     private function set_coolify_variables()
     {
         $this->coolify_variables = '';
@@ -3887,7 +3903,7 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
             $this->coolify_variables .= 'SOURCE_COMMIT='.escapeShellValue($this->commit).' ';
         }
         if ($this->pull_request_id === 0) {
-            $fqdn = $this->application->fqdn;
+            $fqdn = $this->productionFqdn();
         } else {
             $fqdn = $this->preview->fqdn;
         }
@@ -5035,13 +5051,13 @@ COPY ./nginx.conf /etc/nginx/conf.d/default.conf");
             }
             if ($this->application->environment_variables->where('key', 'COOLIFY_FQDN')->isEmpty()) {
                 if ((int) $this->application->compose_parsing_version >= 3) {
-                    $coolify_envs->put('COOLIFY_URL', $this->application->fqdn);
+                    $coolify_envs->put('COOLIFY_URL', $this->productionFqdn());
                 } else {
-                    $coolify_envs->put('COOLIFY_FQDN', $this->application->fqdn);
+                    $coolify_envs->put('COOLIFY_FQDN', $this->productionFqdn());
                 }
             }
             if ($this->application->environment_variables->where('key', 'COOLIFY_URL')->isEmpty()) {
-                $url = $this->hostsFromFqdn($this->application->fqdn);
+                $url = $this->hostsFromFqdn($this->productionFqdn());
                 if ((int) $this->application->compose_parsing_version >= 3) {
                     $coolify_envs->put('COOLIFY_FQDN', $url);
                 } else {
