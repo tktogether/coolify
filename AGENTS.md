@@ -58,6 +58,7 @@ php artisan test --compact                          # all tests
 php artisan test --compact --filter=testName         # single test
 php artisan test --compact tests/Feature/SomeTest.php  # specific file
 node --test resources/js/*.test.js                   # JavaScript unit tests
+scripts/test-ratchet                                # CI check: Feature + Unit; fails on a failure not in tests/known-failures.txt or a listed test that passes (--help)
 
 # Code formatting (Pint, Laravel preset)
 vendor/bin/pint --dirty --format agent              # format changed files
@@ -84,6 +85,7 @@ A test states behavior that a user, an API client, or a server can observe. Cool
 | Authorization | The real route or action | Allowed for the permitted role, denied for a member, and not found for another team (see [Authorization](#authorization)) |
 | JavaScript logic | A `node:test` file next to the module in `resources/js/` | The return values and the calls to browser APIs |
 | Behavior that needs a real page | A browser test in `tests/v4/Browser` | What the user sees, found by role, label, or `name` attribute |
+| Behavior that another stack must keep (an API contract or a user journey) | A Playwright spec in `e2e/api/` or `e2e/ui/` against a running instance (`BASE_URL=... ROOT_USER_EMAIL=... ROOT_USER_PASSWORD=... npx playwright test` in `e2e/`) | The status and the body, which the `api` fixture checks against `openapi.yaml`, and the state read back through `/api/v1`. Or what the browser shows, found by role and label through the helper of the screen in `e2e/ui/pages/`. Create data through `/api/v1` with the `name()` prefix. No SQL, artisan, or PHP |
 | Pure function or validation rule | A Pest dataset | The output for each input |
 
 ### Do not write these tests
@@ -230,6 +232,7 @@ Because the "server" and the test share one PHP process, they share the phpunit 
 - Authorize every server-side read and mutation where access can vary by user, role, team, or resource. Use policies, gates, or `$this->authorize(...)`; never rely on hidden Blade/Livewire controls such as `@can` for security.
 - Scope queries to the current team before returning records. Treat route and model identifiers as untrusted, and prevent users from reading or changing resources owned by another team.
 - Use the session team (`currentTeam()`, `Model::ownedByCurrentTeam()`) only to find or open records, for "my team" lists, to create new top-level records, and on team pages. A user can switch teams in another tab while a page stays open, and every user owns a personal team.
+- Exception: a GET request to a page with a team-owned record in the route (`project_uuid`, `server_uuid`, `storage_uuid`, and the other parameters in `SwitchToResourceTeam`) first switches the session to the team of that record when the user is a member of it. So a direct link to a record of another team of the user opens the page instead of a 404. Other requests (Livewire updates, POST, and routes without such a parameter, for example the canvas API) do not switch, and a team that the user is not a member of is never switched to.
 - Once a component, action, or controller works on a loaded resource, use that resource's team for everything after it:
   - Roles and redaction: use the policy (`$this->authorize('update', $resource)`) or `auth()->user()->isAdminOfTeam($resource->team()->id)`. Never use `isMember()`, `isAdmin()`, or `role()` for resource permissions; they read the role in the session team.
   - Related records the user can pick (S3 storages, keys, servers, sources, tags, tokens): query with `->where('team_id', $resource->team()->id)` and validate submitted IDs against that team.
