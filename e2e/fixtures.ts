@@ -46,15 +46,17 @@ export class ApiClient {
     private async send<T>(method: string, path: string, options: RequestOptions): Promise<ApiResponse<T>> {
         const fetch = () => this.request.fetch(path.replace(/^\//, ''), { method, ...options, failOnStatusCode: false });
         let response = await fetch();
-        // The instance allows API_RATE_LIMIT (default 200) requests per minute for each user, and all tokens
-        // of the suite belong to the root user. Wait as long as the response tells, like any API client must.
+        // The instance allows API_RATE_LIMIT (default 200, 1000 in the CI workflow) requests per minute for each
+        // user, and all tokens of the suite belong to the root user. Wait as long as the response tells, like any
+        // API client must.
         // The test timeout limits the total wait.
         while (response.status() === 429) {
             const retryAfter = Number(response.headers()['retry-after']);
-            if (!(retryAfter > 0 && retryAfter <= MAX_RETRY_AFTER_SECONDS)) {
+            if (!(retryAfter >= 0 && retryAfter <= MAX_RETRY_AFTER_SECONDS)) {
                 break;
             }
-            await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
+            // Retry-After is 0 when the minute ends in less than a second, so wait at least one second.
+            await new Promise((resolve) => setTimeout(resolve, Math.max(retryAfter, 1) * 1000));
             response = await fetch();
         }
         const text = await response.text();

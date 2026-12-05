@@ -37,10 +37,10 @@ use OpenApi\Attributes as OA;
         'id' => ['type' => 'integer', 'description' => 'The user identifier in the database.'],
         'name' => ['type' => 'string', 'description' => 'The user name.'],
         'email' => ['type' => 'string', 'description' => 'The user email.'],
-        'email_verified_at' => ['type' => 'string', 'description' => 'The date when the user email was verified.'],
+        'email_verified_at' => ['type' => 'string', 'nullable' => true, 'description' => 'The date when the user email was verified.'],
         'created_at' => ['type' => 'string', 'description' => 'The date when the user was created.'],
         'updated_at' => ['type' => 'string', 'description' => 'The date when the user was updated.'],
-        'two_factor_confirmed_at' => ['type' => 'string', 'description' => 'The date when the user two factor was confirmed.'],
+        'two_factor_confirmed_at' => ['type' => 'string', 'nullable' => true, 'description' => 'The date when the user two factor was confirmed.'],
         'force_password_reset' => ['type' => 'boolean', 'description' => 'The flag to force the user to reset the password.'],
         'marketing_emails' => ['type' => 'boolean', 'description' => 'The flag to receive marketing emails.'],
     ],
@@ -74,6 +74,7 @@ class User extends Authenticatable implements PasskeyUser, SendsEmail
     ];
 
     protected $casts = [
+        'marketing_emails' => 'boolean',
         'created_before_oauth_identities' => 'boolean',
         'created_by_invitation' => 'boolean',
         'current_team_id' => 'integer',
