@@ -89,6 +89,12 @@
 - Keep validation, preview, and save controls in a fixed footer when the body is large.
 - `x-modal-confirmation` parses `submitAction` with `resources/js/modal-confirmation.js`: quoted arguments lose their quotes, unquoted ones arrive as text. Quote text that can contain commas or parentheses.
 
+## Name every field and dialog
+- Black-box tests select by role and label, so every field and dialog needs an accessible name. `x-forms.*` with `label` names the field (through `aria-labelledby` on the label text, without the required `*`).
+- A raw `<label>` needs `for` and an `id` on its field. In a Livewire view, put `$this->getId()` in the id, because a component can render several times on one page.
+- A component that repeats on one page passes `htmlId="{{ $this->getId() }}-<field>"` to its listboxes. Without it, the ids repeat and every label points to the first row.
+- A hand-written modal panel needs `role="dialog"`, `aria-modal="true"`, and `aria-labelledby` to its title or `aria-label`.
+
 ## Verify layered UI behavior visually
 - Inspect the real layout with all conditional elements visible, especially compound status badges.
 - For animation flicker, inspect state timing, loading indicators, keyframe fill mode, and focus restoration.
@@ -125,6 +131,7 @@
 - The repository is bind-mounted into the dev `coolify` container. Tests that call `app:init` run `optimize` and write a testing config/route cache into `bootstrap/cache`, so the dev app returns 500. For broad host test runs, set `APP_CONFIG_CACHE`, `APP_ROUTES_CACHE`, `APP_EVENTS_CACHE`, `APP_SERVICES_CACHE`, and `APP_PACKAGES_CACHE` to a temporary directory.
 
 ## Test the real runtime image
+- Do not use `mkdir` as a lock in server scripts. The uutils coreutils of Ubuntu 26.04 (`mkdir` 0.10.0) let several concurrent `mkdir` calls for one path succeed. Create a lock file with the shell instead: `(set -C; : > "$lock")` (noclobber uses `O_EXCL` in dash, bash, and BusyBox ash).
 - Deployment shell commands run in the Alpine/BusyBox helper image and pass through the non-root sudo parser. Verify new flags and shell syntax in that image and with `parseCommandsByLineForSudo()`; faked command output hides both failures.
 - Put multi-step remote shell logic in one `sh -c '<script>' sh <args>` line. The non-root parser then only puts sudo in front of it; it rewrites `x=$(...)`, `&&`, `|` and shell keywords in any other line.
 - `Server` has an identity map. Tests that create servers in several dataset cases with `RefreshDatabase` must call `Server::flushIdentityMap()` in `beforeEach`/`afterEach`, or a case reads the cached server of the previous case.

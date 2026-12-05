@@ -82,11 +82,12 @@ A test states behavior that a user, an API client, or a server can observe. Cool
 | A whole server operation (golden) | A fixture in `tests/Fixtures/golden/<area>/<case>.yaml` (state in API field names, fixed ids, time and versions, scripted server replies), run by `tests/Golden/<Area>GoldenTest.php`. The format is in the docblock of `tests/Golden/Support/GoldenHarness.php` | The whole transcript in `expected/<case>.yaml`: the calls in order, every written file, the HTTP calls, and the error. Add a non-root variant. Accept an intended change with `UPDATE_GOLDEN_SNAPSHOTS=1` and review the diff. Compare a code change with `scripts/golden-snapshot-diff` |
 | Compose parser | A case in `service-reference.yaml` or `application-reference.yaml` | The golden output (see [Testing the Service Parser](#testing-the-service-parser)) |
 | Livewire action | `Livewire::test()` | The result that stays after the request: database state, a dispatched job or event, a redirect, or an authorization error. `assertSet()` alone and HTML checks do not count |
-| Authorization | The real route or action | Allowed for the permitted role, denied for a member, and not found for another team (see [Authorization](#authorization)) |
+| Authorization | A row for each actor in `tests/Fixtures/authz/matrix.yaml` (run by `tests/Feature/AuthorizationMatrixTest.php`). Add the rows when you add a protected API route, page, or UI action. A UI action without a route gets a key in the adapter of the runner | The result for each actor: `allow`, `403`, `404`, or `login`. Derive it from the access rules at the top of the file, not from a run. Also add a test through the real route or action for a rule that the matrix cannot show (see [Authorization](#authorization)) |
 | JavaScript logic | A `node:test` file next to the module in `resources/js/` | The return values and the calls to browser APIs |
 | Behavior that needs a real page | A browser test in `tests/v4/Browser` | What the user sees, found by role, label, or `name` attribute |
 | Behavior that another stack must keep (an API contract or a user journey) | A Playwright spec in `e2e/api/` or `e2e/ui/` against a running instance (`BASE_URL=... ROOT_USER_EMAIL=... ROOT_USER_PASSWORD=... npx playwright test` in `e2e/`) | The status and the body, which the `api` fixture checks against `openapi.yaml`, and the state read back through `/api/v1`. Or what the browser shows, found by role and label through the helper of the screen in `e2e/ui/pages/`. Create data through `/api/v1` with the `name()` prefix. No SQL, artisan, or PHP |
 | Pure function or validation rule | A Pest dataset | The output for each input |
+| A project-wide rule over every model or file | A guard test that scans the files, for example `tests/Unit/StackCoupledTestsGuardTest.php` | No violation. A list of older exceptions, such as `tests/stack-coupled-tests.txt`, can only get shorter: the guard also fails for a listed file that is fixed |
 
 ### Do not write these tests
 
@@ -99,6 +100,8 @@ A test states behavior that a user, an API client, or a server can observe. Cool
 - A test that gets its expected value from the code under test.
 
 A guard test that checks a project-wide rule over every model or file is allowed, for example `tests/Unit/ServerTransfer/ServerTransferCoverageTest.php`. Keep it free of false positives.
+
+`tests/Unit/StackCoupledTestsGuardTest.php` fails when a test file reads a file under `app/`, `bootstrap/`, `resources/views/`, or `routes/`, or calls a private member of an App class through reflection. Do not add a line to `tests/stack-coupled-tests.txt`. Remove the line of a file that you fix.
 
 ### Prove that each test catches a defect
 
