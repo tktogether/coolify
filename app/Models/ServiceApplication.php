@@ -197,12 +197,12 @@ class ServiceApplication extends BaseModel
 
     public function persistentStorages()
     {
-        return $this->morphMany(LocalPersistentVolume::class, 'resource');
+        return $this->morphMany(LocalPersistentVolume::class, 'resource')->orderBy('id');
     }
 
     public function fileStorages()
     {
-        return $this->morphMany(LocalFileVolume::class, 'resource');
+        return $this->morphMany(LocalFileVolume::class, 'resource')->orderBy('id');
     }
 
     public function environment_variables()
@@ -303,6 +303,34 @@ class ServiceApplication extends BaseModel
         $existingOverride = $this->domain_port_overrides[DomainPortOverrides::withoutPort($fqdn)] ?? null;
 
         return (int) $existingOverride !== $explicit;
+    }
+
+    /**
+     * Keeps a routing port that only the saved generated compose knows (from the labels that an older Coolify version
+     * wrote for this container) as a port override of its domains, so the port survives when that compose is cleared.
+     */
+    public function keepSavedLegacyRoutingPort(): void
+    {
+        if (blank($this->fqdn)) {
+            return;
+        }
+
+        $service = $this->service;
+        $port = $this->getRequiredPort();
+        $savedCompose = $service->docker_compose;
+        $service->docker_compose = null;
+        $portWithoutSavedCompose = $this->getRequiredPort();
+        $service->docker_compose = $savedCompose;
+        if ($port === null || $port === $portWithoutSavedCompose) {
+            return;
+        }
+
+        $overrides = $this->domain_port_overrides ?? [];
+        foreach (array_filter(array_map('trim', explode(',', $this->fqdn))) as $domain) {
+            $overrides[DomainPortOverrides::withoutPort($domain)] ??= $port;
+        }
+        $this->domain_port_overrides = $overrides;
+        $this->save();
     }
 
     public static function withoutPort(string $url): string

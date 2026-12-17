@@ -2244,9 +2244,13 @@ $siteAddress {
         return $this->hasMany(SslCertificate::class);
     }
 
-    public function muxFilename()
+    /**
+     * The name has the id, because a server import can give the uuid of a deleted server to a new server
+     * while the SSH master of the deleted server is still open. Ids are never used again.
+     */
+    public function muxFilename(): string
     {
-        return 'mux_'.$this->uuid;
+        return 'mux_'.$this->uuid.'_'.$this->id;
     }
 
     public function team()
@@ -2841,6 +2845,10 @@ $siteAddress {
             $this->settings->save();
 
             return false;
+        }
+        $closeDataDirectory = closeDataDirectoryCommands($this);
+        if ($closeDataDirectory !== []) {
+            instant_remote_process($closeDataDirectory, $this, false);
         }
         $this->settings->is_reachable = true;
         $this->settings->is_usable = true;

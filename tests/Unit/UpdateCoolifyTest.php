@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Once;
+use Illuminate\Support\Sleep;
 use Livewire\Livewire;
 use Spatie\Activitylog\Models\Activity;
 use Tests\TestCase;
@@ -116,6 +117,7 @@ afterEach(function () {
 });
 
 it('validates cache against running version before fallback', function () {
+    Sleep::fake();
     updateCoolifyTestCreateRootServerAndSettings();
 
     // CDN fails
@@ -141,6 +143,7 @@ it('validates cache against running version before fallback', function () {
 });
 
 it('uses validated cache when CDN fails and cache is newer', function () {
+    Sleep::fake();
     updateCoolifyTestCreateRootServerAndSettings();
     Queue::fake();
     config(['constants.ssh.mux_enabled' => false]);
@@ -222,111 +225,6 @@ it('uses the configured registry for the upgrade script command when no registry
         "curl -fsSL https://cdn.example.com/upgrade.sh -o /data/coolify/source/upgrade.sh\n".
         "bash /data/coolify/source/upgrade.sh '4.0.10' '1.0.14' 'ghcr.io'"
     );
-});
-
-it('keeps using the fork registry from the environment for the upgrade script', function () {
-    Queue::fake();
-    config([
-        'app.env' => 'testing',
-        'constants.coolify.version' => '4.0.9',
-        'constants.coolify.helper_version' => '1.0.14',
-        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
-        'constants.coolify.upgrade_script_url' => 'https://cdn.example.com/upgrade.sh',
-        'constants.ssh.mux_enabled' => false,
-    ]);
-
-    updateCoolifyTestCreateRootServerAndSettings([
-        'is_auto_update_enabled' => true,
-        'docker_registry_url' => 'docker.io',
-    ]);
-
-    Http::fake([
-        '*' => Http::response([
-            'stable' => ['coolify' => ['version' => '4.0.10']],
-        ], 200),
-    ]);
-
-    (new UpdateCoolify)->handle();
-
-    expect(RemoteProcessCommand::read(Activity::query()->latest('id')->first()))
-        ->toContain('ghcr.io/tktogether')
-        ->not->toContain('docker.io');
-});
-
-it('resolves the upgrade registry from the environment before the registry setting', function () {
-    config(['constants.coolify.registry_url' => 'ghcr.io/tktogether']);
-
-    updateCoolifyTestCreateRootServerAndSettings([
-        'docker_registry_url' => 'docker.io',
-    ]);
-
-    expect(coolifyUpgradeRegistryUrl())->toBe('ghcr.io/tktogether');
-});
-
-it('shows the configured registry on the updates page when no registry is saved', function () {
-    config([
-        'app.env' => 'testing',
-        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
-        'constants.coolify.self_hosted' => true,
-    ]);
-
-    updateCoolifyTestCreateRootServerAndSettings();
-
-    $rootTeam = Team::findOrFail(0);
-    $user = User::factory()->create();
-    $rootTeam->members()->attach($user->id, ['role' => 'admin']);
-
-    $this->actingAs($user);
-    session(['currentTeam' => ['id' => $rootTeam->id]]);
-
-    Livewire::test(Updates::class)
-        ->assertSet('docker_registry_url', 'ghcr.io/tktogether')
-        // The listbox keeps its options in JSON, which escapes the slash of a registry path.
-        ->assertSee('tktogether');
-});
-
-it('accepts the fork registry on the updates page without switching the helper registry', function () {
-    config([
-        'app.env' => 'testing',
-        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
-        'constants.coolify.self_hosted' => true,
-    ]);
-
-    updateCoolifyTestCreateRootServerAndSettings([
-        'is_auto_update_enabled' => true,
-        'auto_update_frequency' => '0 0 * * *',
-        'update_check_frequency' => '0 * * * *',
-        'docker_registry_url' => 'docker.io',
-    ]);
-
-    $rootTeam = Team::findOrFail(0);
-    $user = User::factory()->create();
-    $rootTeam->members()->attach($user->id, ['role' => 'admin']);
-
-    $this->actingAs($user);
-    session(['currentTeam' => ['id' => $rootTeam->id]]);
-
-    $component = new class extends Updates
-    {
-        public string $syncedRegistry = '';
-
-        protected function syncRegistryUrlToEnv(string $registryUrl): void
-        {
-            // The env sync needs a reachable server; this test covers validation and persistence.
-            $this->syncedRegistry = $registryUrl;
-        }
-    };
-    $component->settings = InstanceSettings::findOrFail(0);
-    $component->auto_update_frequency = '0 0 * * *';
-    $component->update_check_frequency = '0 * * * *';
-    $component->is_auto_update_enabled = true;
-    $component->docker_registry_url = 'ghcr.io/tktogether';
-
-    $component->instantSave();
-
-    expect($component->syncedRegistry)->toBe('ghcr.io/tktogether')
-        // The setting stays a docker.io/ghcr.io value: helper and sentinel images use it.
-        ->and(InstanceSettings::findOrFail(0)->docker_registry_url)->toBe('docker.io');
 });
 
 it('uses the database registry for helper images when the configured helper image is default', function () {
@@ -558,4 +456,109 @@ it('keeps the saved attempt of a running upgrade when an automatic update is ski
     expect(fn () => $action->handle())->toThrow(Exception::class, 'Another Coolify upgrade is already running');
 
     expect(InstanceSettings::findOrFail(0)->auto_update_target_version)->toBe('4.0.8');
+});
+
+it('keeps using the fork registry from the environment for the upgrade script', function () {
+    Queue::fake();
+    config([
+        'app.env' => 'testing',
+        'constants.coolify.version' => '4.0.9',
+        'constants.coolify.helper_version' => '1.0.14',
+        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
+        'constants.coolify.upgrade_script_url' => 'https://cdn.example.com/upgrade.sh',
+        'constants.ssh.mux_enabled' => false,
+    ]);
+
+    updateCoolifyTestCreateRootServerAndSettings([
+        'is_auto_update_enabled' => true,
+        'docker_registry_url' => 'docker.io',
+    ]);
+
+    Http::fake([
+        '*' => Http::response([
+            'stable' => ['coolify' => ['version' => '4.0.10']],
+        ], 200),
+    ]);
+
+    (new UpdateCoolify)->handle();
+
+    expect(RemoteProcessCommand::read(Activity::query()->latest('id')->first()))
+        ->toContain('ghcr.io/tktogether')
+        ->not->toContain('docker.io');
+});
+
+it('resolves the upgrade registry from the environment before the registry setting', function () {
+    config(['constants.coolify.registry_url' => 'ghcr.io/tktogether']);
+
+    updateCoolifyTestCreateRootServerAndSettings([
+        'docker_registry_url' => 'docker.io',
+    ]);
+
+    expect(coolifyUpgradeRegistryUrl())->toBe('ghcr.io/tktogether');
+});
+
+it('shows the configured registry on the updates page when no registry is saved', function () {
+    config([
+        'app.env' => 'testing',
+        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
+        'constants.coolify.self_hosted' => true,
+    ]);
+
+    updateCoolifyTestCreateRootServerAndSettings();
+
+    $rootTeam = Team::findOrFail(0);
+    $user = User::factory()->create();
+    $rootTeam->members()->attach($user->id, ['role' => 'admin']);
+
+    $this->actingAs($user);
+    session(['currentTeam' => ['id' => $rootTeam->id]]);
+
+    Livewire::test(Updates::class)
+        ->assertSet('docker_registry_url', 'ghcr.io/tktogether')
+        // The listbox keeps its options in JSON, which escapes the slash of a registry path.
+        ->assertSee('tktogether');
+});
+
+it('accepts the fork registry on the updates page without switching the helper registry', function () {
+    config([
+        'app.env' => 'testing',
+        'constants.coolify.registry_url' => 'ghcr.io/tktogether',
+        'constants.coolify.self_hosted' => true,
+    ]);
+
+    updateCoolifyTestCreateRootServerAndSettings([
+        'is_auto_update_enabled' => true,
+        'auto_update_frequency' => '0 0 * * *',
+        'update_check_frequency' => '0 * * * *',
+        'docker_registry_url' => 'docker.io',
+    ]);
+
+    $rootTeam = Team::findOrFail(0);
+    $user = User::factory()->create();
+    $rootTeam->members()->attach($user->id, ['role' => 'admin']);
+
+    $this->actingAs($user);
+    session(['currentTeam' => ['id' => $rootTeam->id]]);
+
+    $component = new class extends Updates
+    {
+        public string $syncedRegistry = '';
+
+        protected function syncRegistryUrlToEnv(string $registryUrl): void
+        {
+            // The env sync needs a reachable server; this test covers validation and persistence.
+            $this->syncedRegistry = $registryUrl;
+        }
+    };
+    $component->settings = InstanceSettings::findOrFail(0);
+    $component->auto_update_frequency = '0 0 * * *';
+    $component->update_check_frequency = '0 * * * *';
+    $component->is_auto_update_enabled = true;
+    $component->docker_registry_url = 'ghcr.io/tktogether';
+
+    $component->instantSave();
+
+    expect($component->syncedRegistry)->toBe('ghcr.io/tktogether')
+        // The setting stays a docker.io/ghcr.io value: helper and sentinel images use it.
+        ->and(InstanceSettings::findOrFail(0)->docker_registry_url)->toBe('docker.io');
 });

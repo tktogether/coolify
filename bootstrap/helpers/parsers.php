@@ -92,39 +92,43 @@ function validateDockerComposeForInjection(string $composeYaml): void
         }
         validateComposeServiceName((string) $serviceName);
 
-        // Validate volumes in this service (both string and array formats)
-        if (isset($serviceConfig['volumes']) && is_array($serviceConfig['volumes'])) {
-            foreach ($serviceConfig['volumes'] as $volume) {
-                if (is_string($volume)) {
-                    // String format: "source:target" or "source:target:mode"
-                    validateVolumeStringForInjection($volume);
-                } elseif (is_array($volume)) {
-                    // Array format: {type: bind, source: ..., target: ...}
-                    if (isset($volume['source'])) {
-                        $source = $volume['source'];
-                        if (is_string($source)) {
-                            validateComposeArrayVolumeSource($source);
-                        }
-                    }
-                    if (isset($volume['target'])) {
-                        $target = $volume['target'];
-                        if (is_string($target)) {
-                            rejectComposeVolumeTargetVariable($target, 'Invalid Docker volume definition (array syntax)');
-                            try {
-                                validateShellSafePath($target, 'volume target');
-                            } catch (Exception $e) {
-                                throw new Exception(
-                                    'Invalid Docker volume definition (array syntax): '.$e->getMessage().
-                                    ' Please use safe path names without shell metacharacters.',
-                                    0,
-                                    $e
-                                );
+        // Validate volumes in this service (both string and array formats). The error names the service, so the user can find the volume.
+        try {
+            if (isset($serviceConfig['volumes']) && is_array($serviceConfig['volumes'])) {
+                foreach ($serviceConfig['volumes'] as $volume) {
+                    if (is_string($volume)) {
+                        // String format: "source:target" or "source:target:mode"
+                        validateVolumeStringForInjection($volume);
+                    } elseif (is_array($volume)) {
+                        // Array format: {type: bind, source: ..., target: ...}
+                        if (isset($volume['source'])) {
+                            $source = $volume['source'];
+                            if (is_string($source)) {
+                                validateComposeArrayVolumeSource($source);
                             }
                         }
+                        if (isset($volume['target'])) {
+                            $target = $volume['target'];
+                            if (is_string($target)) {
+                                rejectComposeVolumeTargetVariable($target, 'Invalid Docker volume definition (array syntax)');
+                                try {
+                                    validateShellSafePath($target, 'volume target');
+                                } catch (Exception $e) {
+                                    throw new Exception(
+                                        'Invalid Docker volume definition (array syntax): '.$e->getMessage().
+                                        ' Please use safe path names without shell metacharacters.',
+                                        0,
+                                        $e
+                                    );
+                                }
+                            }
+                        }
+                        validateComposeContentVolumeSource($volume);
                     }
-                    validateComposeContentVolumeSource($volume);
                 }
             }
+        } catch (Exception $e) {
+            throw new Exception("Service {$serviceName}: {$e->getMessage()}", 0, $e);
         }
 
         if (is_array($serviceConfig) && isset($serviceConfig['networks']) && is_array($serviceConfig['networks'])) {
@@ -1720,13 +1724,13 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                         'resourceable_type' => get_class($resource),
                         'resourceable_id' => $resource->id,
                     ], [
-                        'value' => generateEnvValue($command, $resource),
+                        'value' => generateEnvValue($command, $resource, forPreview: true),
                         'is_preview' => true,
                     ]);
                     // A public preview does not get the production secret; it gets its own value.
                     if ($isPublicPullRequest && ! $previewVariable->wasRecentlyCreated
                         && $previewVariable->value === $resource->environment_variables()->where('key', $key->value())->first()?->value) {
-                        $previewVariable->update(['value' => generateEnvValue($command, $resource)]);
+                        $previewVariable->update(['value' => generateEnvValue($command, $resource, forPreview: true)]);
                     }
                 } else {
                     $value = generateEnvValue($command, $resource);
@@ -2155,7 +2159,7 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                         $split = splitOnOperatorOutsideNested($content);
 
                         if ($split !== null) {
-                            // Has default value syntax (:-,  -,  :?, or ?)
+                            // Has an operator (:-,  -,  :?,  ?,  :+, or +)
                             $varName = $split['variable'];
                             $operator = $split['operator'];
                             $defaultValue = $split['default'];
@@ -2168,7 +2172,7 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                                     'resourceable_type' => get_class($resource),
                                     'resourceable_id' => $resource->id,
                                 ], [
-                                    'value' => $isRequired ? null : $defaultValue,
+                                    'value' => str_contains($operator, '-') ? $defaultValue : null,
                                     'is_preview' => false,
                                     'is_required' => $isRequired,
                                 ]);
@@ -2195,7 +2199,7 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                                                 'resourceable_type' => get_class($resource),
                                                 'resourceable_id' => $resource->id,
                                             ], [
-                                                'value' => $nestedSplit['default'],
+                                                'value' => str_contains($nestedSplit['operator'], '-') ? $nestedSplit['default'] : null,
                                                 'is_preview' => false,
                                             ]);
                                         } else {
@@ -2262,8 +2266,11 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                                 'is_preview' => false,
                                 'is_required' => $isRequired,
                             ]);
-                            // Add the variable to the environment using the saved DB value
-                            $environment[$parsedKeyValue->value()] = $envVar?->value;
+                            // Add the variable to the environment using the saved DB value. A public preview gets
+                            // its values only from its .env, which leaves out the production values.
+                            if (! $isPublicPullRequest) {
+                                $environment[$parsedKeyValue->value()] = $envVar?->value;
+                            }
 
                             continue;
                         }
@@ -2315,20 +2322,13 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
                 $serviceEnvKey = str(normalizeComposeServiceName((string) $forServiceName))->upper()->value();
 
                 if (filled($parsedDomain)) {
-                    $parsedDomain = str($parsedDomain)->explode(',')->first();
-                    $coolifyUrl = Url::fromString($parsedDomain);
-                    $coolifyScheme = $coolifyUrl->getScheme();
-                    $coolifyFqdn = $coolifyUrl->getHost();
-                    $coolifyUrl = $coolifyUrl->withScheme($coolifyScheme)->withHost($coolifyFqdn)->withPort(null);
+                    $coolifyUrl = Url::fromString(domainForPort($parsedDomain))->withPort(null);
                     $coolifyEnvironments->put('SERVICE_URL_'.$serviceEnvKey, $coolifyUrl->__toString());
-                    $coolifyEnvironments->put('SERVICE_FQDN_'.$serviceEnvKey, $coolifyFqdn);
-                    // A preview uses its own domains; the stored variables belong to the main application.
-                    if ($isPullRequest) {
-                        continue;
-                    }
-                    syncComposeServiceUrlVariables($resource, $serviceEnvKey, $coolifyUrl->__toString(), $coolifyFqdn);
-                } elseif (! $isPullRequest) {
-                    syncComposeServiceUrlVariables($resource, $serviceEnvKey, null, null);
+                    $coolifyEnvironments->put('SERVICE_FQDN_'.$serviceEnvKey, $coolifyUrl->getHost());
+                }
+                // A preview uses its own domains; the stored variables belong to the main application.
+                if (! $isPullRequest) {
+                    syncComposeServiceUrlVariables($resource, $serviceEnvKey, $parsedDomain);
                 }
             }
         }
@@ -2908,6 +2908,7 @@ function serviceParser(Service $resource): Collection
 
                 // Only ServiceApplication has fqdn column, ServiceDatabase does not
                 $isServiceApplication = $savedService instanceof ServiceApplication;
+                $portFqdn = null;
 
                 if ($isServiceApplication && blank($savedService->fqdn)) {
                     $fqdn = generateFqdn(server: $server, random: "$fqdnFor-$uuid", parserVersion: $resource->compose_parsing_version);
@@ -2917,6 +2918,10 @@ function serviceParser(Service $resource): Collection
                     $firstFqdn = firstDomainFromList($savedService->fqdn);
                     $fqdn = getFqdnWithoutPort($firstFqdn);
                     $url = $fqdn;
+                    // A port variable uses the domain of its port (same as updateCompose).
+                    if ($port) {
+                        $portFqdn = getFqdnWithoutPort(domainForPort($savedService->fqdn, (string) $port, $savedService->domain_port_overrides));
+                    }
                 } else {
                     // For ServiceDatabase, generate fqdn/url without saving to the model
                     $fqdn = generateFqdn(server: $server, random: "$fqdnFor-$uuid", parserVersion: $resource->compose_parsing_version);
@@ -2946,11 +2951,19 @@ function serviceParser(Service $resource): Collection
 
                 $urlWithPort = $url;
                 $fqdnValueForEnvWithPort = $fqdnValueForEnv;
+                if ($portFqdn !== null && $portFqdn !== getFqdnWithoutPort(firstDomainFromList($savedService->fqdn))) {
+                    $urlWithPort = $portFqdn;
+                    $portPath = $value instanceof Stringable && $value->startsWith('/') ? $value->value() : '/';
+                    if ($portPath !== '/' && ! str($urlWithPort)->endsWith($portPath)) {
+                        $urlWithPort = "$urlWithPort$portPath";
+                    }
+                    $fqdnValueForEnvWithPort = str($urlWithPort)->after('://')->value();
+                }
                 if ($fqdn && $port) {
-                    $fqdnValueForEnvWithPort = "$fqdnValueForEnv:$port";
+                    $fqdnValueForEnvWithPort = "$fqdnValueForEnvWithPort:$port";
                 }
                 if ($url && $port) {
-                    $urlWithPort = "$url:$port";
+                    $urlWithPort = "$urlWithPort:$port";
                 }
 
                 // Only save fqdn to ServiceApplication, not ServiceDatabase
@@ -3494,7 +3507,7 @@ function serviceParser(Service $resource): Collection
                         $split = splitOnOperatorOutsideNested($content);
 
                         if ($split !== null) {
-                            // Has default value syntax (:-,  -,  :?, or ?)
+                            // Has an operator (:-,  -,  :?,  ?,  :+, or +)
                             $varName = $split['variable'];
                             $operator = $split['operator'];
                             $defaultValue = $split['default'];
@@ -3536,7 +3549,7 @@ function serviceParser(Service $resource): Collection
                                                 'resourceable_type' => get_class($resource),
                                                 'resourceable_id' => $resource->id,
                                             ], [
-                                                'value' => $nestedSplit['default'],
+                                                'value' => str_contains($nestedSplit['operator'], '-') ? $nestedSplit['default'] : null,
                                                 'is_preview' => false,
                                             ]);
                                         } else {

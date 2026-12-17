@@ -91,7 +91,7 @@ class Heading extends Component
                 return;
             }
 
-            $loaded = $this->application->loadComposeFile();
+            $loaded = $this->application->loadComposeFile(loadedOnPageOpen: $isInit);
             if (is_null(data_get($loaded, 'parsedServices'))) {
                 $this->dispatch('error', 'Failed to parse your docker-compose file. Please check the syntax and try again.');
 
@@ -150,19 +150,6 @@ class Heading extends Component
     public function manualCheckStatus()
     {
         $this->checkStatus();
-    }
-
-    /**
-     * Log-page URL of the deployment currently running for this application, so a
-     * "Deploying… View log" indicator can link back to it after the user navigates
-     * away. Re-evaluated on the heading's 10s poll. Null when nothing is running.
-     */
-    public function getRunningDeploymentUrlProperty(): ?string
-    {
-        return ApplicationDeploymentQueue::where('application_id', $this->application->id)
-            ->whereIn('status', ['in_progress', 'queued'])
-            ->orderByDesc('id')
-            ->value('deployment_url');
     }
 
     /**

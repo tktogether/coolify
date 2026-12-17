@@ -159,26 +159,8 @@ class StandaloneRedis extends BaseModel
         $newConfigHash = $this->image.$this->ports_mappings.$this->redis_conf;
         $newConfigHash .= $this->healthCheckConfigurationHash();
         $newConfigHash .= json_encode($this->environment_variables()->get('value')->makeVisible('value')->sort());
-        $newConfigHash = md5($newConfigHash);
-        $oldConfigHash = data_get($this, 'config_hash');
-        if ($oldConfigHash === null) {
-            if ($save) {
-                $this->config_hash = $newConfigHash;
-                $this->save();
-            }
 
-            return true;
-        }
-        if ($oldConfigHash === $newConfigHash) {
-            return false;
-        } else {
-            if ($save) {
-                $this->config_hash = $newConfigHash;
-                $this->save();
-            }
-
-            return true;
-        }
+        return updateResourceConfigurationHash($this, $newConfigHash, $save);
     }
 
     public function isRunning()
@@ -385,7 +367,7 @@ class StandaloneRedis extends BaseModel
 
     public function fileStorages()
     {
-        return $this->morphMany(LocalFileVolume::class, 'resource');
+        return $this->morphMany(LocalFileVolume::class, 'resource')->orderBy('id');
     }
 
     public function destination()
@@ -395,7 +377,7 @@ class StandaloneRedis extends BaseModel
 
     public function runtime_environment_variables()
     {
-        return $this->morphMany(EnvironmentVariable::class, 'resourceable');
+        return $this->morphMany(EnvironmentVariable::class, 'resourceable')->orderBy('id');
     }
 
     /**
@@ -432,12 +414,28 @@ class StandaloneRedis extends BaseModel
     }
 
     /**
-     * Whether the password variable is locked (shown once) or reads a locked shared variable.
-     * The form, the connection URLs, and the API must then not show the password.
+     * Whether the password or the username variable is locked (shown once) or reads a locked
+     * shared variable. The connection URLs and the API must then not show the URLs.
      */
     public function isCredentialLocked(): bool
     {
+        return $this->isPasswordLocked() || $this->isUsernameLocked();
+    }
+
+    /**
+     * Whether the password variable is locked. The form must then not show or overwrite the password.
+     */
+    public function isPasswordLocked(): bool
+    {
         return (bool) $this->runtimeEnvironmentVariable('REDIS_PASSWORD')?->isLockedForLogs();
+    }
+
+    /**
+     * Whether the username variable is locked. The form must then not show or overwrite the username.
+     */
+    public function isUsernameLocked(): bool
+    {
+        return (bool) $this->runtimeEnvironmentVariable('REDIS_USERNAME')?->isLockedForLogs();
     }
 
     /**
@@ -463,7 +461,7 @@ class StandaloneRedis extends BaseModel
 
     public function persistentStorages()
     {
-        return $this->morphMany(LocalPersistentVolume::class, 'resource');
+        return $this->morphMany(LocalPersistentVolume::class, 'resource')->orderBy('id');
     }
 
     public function scheduledBackups()
