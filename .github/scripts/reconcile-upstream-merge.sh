@@ -37,7 +37,7 @@ localization_copy='COPY --chown=www-data:www-data resources/localization ./resou
 localization_env='    <env name="LOCALIZE_OFF" value="true" force="true"/>'
 # The fork registry patch: these files are resolved by taking upstream's version
 # and re-applying the stored patch, so an upstream edit next to it keeps merging.
-registry_files=" app/Actions/Server/UpdateCoolify.php app/Livewire/Settings/Updates.php resources/views/livewire/settings/updates.blade.php "
+registry_files=" app/Actions/Server/UpdateCoolify.php app/Livewire/Settings/Updates.php resources/views/livewire/settings/updates.blade.php tests/Unit/UpdateCoolifyTest.php "
 registry_patch=.github/scripts/fork-upgrade-registry.patch
 workflows_dir=.github/workflows
 
